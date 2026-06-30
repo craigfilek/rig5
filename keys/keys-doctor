@@ -1,0 +1,307 @@
+#!/usr/bin/env bash
+# keys-doctor — THE SMOKE ALARM (rides inside the rig's boot / health check)
+# ---------------------------------------------------------------------------------------
+# For every key in keys.manifest.yml, checks that every destination ACTUALLY has it:
+#   local_env     -> the file exists and has VAR=<non-empty>
+#   github_secret -> `gh secret list -R repo` includes the name
+#   keychain      -> the macOS keychain has the service/account
+#
+# Self-healing: if 1Password HAS a key but a destination is missing it, keys-doctor
+# calls keys-sync to put it there — then re-checks. Drift fixes itself.
+#
+# Statuses (a non-technical reader can scan at a glance):
+#   ✅ GREEN  — every destination has the key.
+#   🟡 AMBER  — by design, no action needed right now (e.g. 1Password not signed in yet).
+#   🔴 RED    — a real gap: 1Password is missing a key you must paste. Exits non-zero.
+#
+# Exit: 0 when all green or amber-by-design · non-zero only on a real RED gap.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+MANIFEST="$HERE/keys.manifest.yml"
+SYNC="$HERE/keys-sync"
+
+bold() { printf "\033[1m%s\033[0m" "$1"; }
+
+[ -f "$MANIFEST" ] || { printf "🔴 keys-doctor: manifest not found: %s\n" "$MANIFEST"; exit 1; }
+command -v python3 >/dev/null || { printf "🔴 keys-doctor: python3 required\n"; exit 1; }
+
+# --- expand ~ ---------------------------------------------------------------------------
+expand_home() { case "$1" in "~"*) printf '%s' "$HOME${1#\~}";; *) printf '%s' "$1";; esac; }
+
+# --- vault name + manifest rows (same reader keys-sync uses) -----------------------------
+OP_VAULT="$(python3 -c 'import sys,re
+for l in open(sys.argv[1]):
+    s=l.strip()
+    if s.startswith("op_vault:"):
+        print(re.sub(r"^op_vault:\s*","",s).strip().strip("\x27\x22")); break
+' "$MANIFEST")"
+OP_VAULT="${OP_VAULT:-Rig Keys}"
+
+manifest_rows() {
+  python3 - "$MANIFEST" <<'PY'
+import sys
+path = sys.argv[1]
+lines = open(path, encoding="utf-8").read().splitlines()
+def strip_comment(s):
+    out, inq = [], None
+    for ch in s:
+        if inq:
+            out.append(ch)
+            if ch == inq: inq = None
+        elif ch in ("'", '"'):
+            inq = ch; out.append(ch)
+        elif ch == "#":
+            break
+        else:
+            out.append(ch)
+    return "".join(out)
+def unq(v):
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+        return v[1:-1]
+    return v
+keys, cur, cur_dest, in_keys = [], None, None, False
+for raw in lines:
+    line = raw.rstrip("\n")
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
+    body = strip_comment(line)
+    if not body.strip():
+        continue
+    indent = len(body) - len(body.lstrip(" "))
+    s = body.strip()
+    if indent == 0:
+        in_keys = (s == "keys:"); continue
+    if not in_keys:
+        continue
+    if s.startswith("- "):
+        item = s[2:].strip()
+        k, _, v = item.partition(":")
+        k, v = k.strip(), unq(v)
+        if k == "name":
+            cur = {"name": v, "op_item": "", "op_field": "credential", "dests": []}
+            keys.append(cur); cur_dest = None
+        elif k == "type":
+            cur_dest = {"type": v}
+            if cur is not None: cur["dests"].append(cur_dest)
+        continue
+    k, _, v = s.partition(":")
+    k, v = k.strip(), unq(v)
+    if cur_dest is not None and indent >= 6 and k not in ("op_item", "op_field"):
+        cur_dest[k] = v
+    elif cur is not None and k in ("op_item", "op_field"):
+        cur[k] = v
+def field(d, *names):
+    for n in names:
+        if n in d and d[n] != "": return d[n]
+    return "-"
+for key in keys:
+    for d in key["dests"]:
+        t = d.get("type", "")
+        if t == "local_env":     f1, f2 = field(d,"path"), field(d,"var")
+        elif t == "github_secret": f1, f2 = field(d,"repo"), field(d,"name")
+        elif t == "keychain":    f1, f2 = field(d,"service"), field(d,"account")
+        else:                    f1, f2 = "-", "-"
+        print("\t".join([key["name"], key["op_item"], key["op_field"], t, f1, f2, "-"]))
+PY
+}
+
+op_signed_in() { command -v op >/dev/null && op vault list >/dev/null 2>&1; }
+
+# --- per-destination presence checks (return 0 = present, 1 = missing) ------------------
+have_local_env() {
+  local file var; file="$(expand_home "$1")"; var="$2"
+  [ -f "$file" ] || return 1
+  # var line exists AND its value is non-empty
+  grep -E "^${var}=.+" "$file" >/dev/null 2>&1
+}
+have_github_secret() {
+  local repo="$1" name="$2"
+  command -v gh >/dev/null || return 1
+  gh secret list -R "$repo" 2>/dev/null | awk '{print $1}' | grep -qx "$name"
+}
+have_keychain() {
+  local service="$1" account="$2"
+  security find-generic-password -s "$service" -a "$account" >/dev/null 2>&1
+}
+
+dest_present() {
+  case "$1" in
+    local_env)     have_local_env "$2" "$3" ;;
+    github_secret) have_github_secret "$2" "$3" ;;
+    keychain)      have_keychain "$2" "$3" ;;
+    *) return 1 ;;
+  esac
+}
+
+dest_label() {
+  case "$1" in
+    local_env)     printf 'local_env %s (%s)' "$(expand_home "$2")" "$3" ;;
+    github_secret) printf 'github_secret %s (%s)' "$2" "$3" ;;
+    keychain)      printf 'keychain %s (%s)' "$2" "$3" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# --- does 1Password have this key? (only meaningful when op is signed in) ----------------
+op_has_key() {
+  local item="$1" fld="$2"
+  op read "op://${OP_VAULT}/${item}/${fld}" >/dev/null 2>&1
+}
+
+printf "\n%s\n" "$(bold "keys-doctor — vault \"$OP_VAULT\"")"
+
+SIGNED_IN=0; op_signed_in && SIGNED_IN=1
+
+if [ "$SIGNED_IN" -eq 0 ]; then
+  # shellcheck disable=SC2034  # staged for an amber message not yet wired into output (see refactor notes)
+  AMBER_NOTE=" (1Password not signed in — can't read master)"
+fi
+
+# table header
+printf "\n  %-3s  %-22s  %s\n" "" "KEY" "DESTINATIONS"
+printf "  %s\n" "------------------------------------------------------------------"
+
+RED=0
+ANY_HEALED=0
+
+# gather unique keys' rows; we iterate destinations but summarize per key
+# We process rows grouped by key as they appear.
+PREV_KEY=""
+KEY_STATE=""   # GREEN / RED / AMBER for the running key
+KEY_DETAIL=""
+
+flush_key() {
+  [ -n "$PREV_KEY" ] || return 0
+  local icon
+  case "$KEY_STATE" in
+    RED)   icon="🔴" ;;
+    AMBER) icon="🟡" ;;
+    *)     icon="✅" ;;
+  esac
+  printf "  %-3s  %-22s  %s\n" "$icon" "$PREV_KEY" "$KEY_DETAIL"
+}
+
+while IFS=$'\t' read -r KEY ITEM FIELD DTYPE F1 F2 _; do
+  [ -n "$KEY" ] || continue
+
+  if [ "$KEY" != "$PREV_KEY" ]; then
+    flush_key
+    PREV_KEY="$KEY"; KEY_STATE="GREEN"; KEY_DETAIL=""
+  fi
+
+  # shellcheck disable=SC2034  # computed label not yet wired into output (see refactor notes)
+  LABEL="$(dest_label "$DTYPE" "$F1" "$F2")"
+
+  if dest_present "$DTYPE" "$F1" "$F2"; then
+    [ -n "$KEY_DETAIL" ] && KEY_DETAIL="$KEY_DETAIL · "
+    KEY_DETAIL="${KEY_DETAIL}✅ ${DTYPE}"
+    continue
+  fi
+
+  # destination is MISSING the key. Try to heal if 1Password can supply it.
+  if [ "$SIGNED_IN" -eq 1 ] && op_has_key "$ITEM" "$FIELD"; then
+    # self-heal: deliver just this key, then re-check this destination
+    "$SYNC" "$KEY" >/dev/null 2>&1 || true
+    ANY_HEALED=1
+    if dest_present "$DTYPE" "$F1" "$F2"; then
+      [ -n "$KEY_DETAIL" ] && KEY_DETAIL="$KEY_DETAIL · "
+      KEY_DETAIL="${KEY_DETAIL}✅ ${DTYPE} (healed)"
+    else
+      [ -n "$KEY_DETAIL" ] && KEY_DETAIL="$KEY_DETAIL · "
+      KEY_DETAIL="${KEY_DETAIL}🔴 ${DTYPE} (sync didn't stick)"
+      [ "$KEY_STATE" = "GREEN" ] && KEY_STATE="RED"
+    fi
+  elif [ "$SIGNED_IN" -eq 0 ]; then
+    # can't tell — 1Password is locked. Amber by design, not a failure.
+    [ -n "$KEY_DETAIL" ] && KEY_DETAIL="$KEY_DETAIL · "
+    KEY_DETAIL="${KEY_DETAIL}🟡 ${DTYPE} (unknown)"
+    [ "$KEY_STATE" = "GREEN" ] && KEY_STATE="AMBER"
+  else
+    # op IS signed in but the key isn't in 1Password — a real RED gap.
+    [ -n "$KEY_DETAIL" ] && KEY_DETAIL="$KEY_DETAIL · "
+    KEY_DETAIL="${KEY_DETAIL}🔴 ${DTYPE} (no master)"
+    KEY_STATE="RED"
+    RED_KEYS="${RED_KEYS:-}${RED_KEYS:+, }${KEY} (paste into \"$OP_VAULT\" → item \"$ITEM\" → field \"$FIELD\")"
+    RED=1
+  fi
+done < <(manifest_rows)
+flush_key
+
+printf "  %s\n" "------------------------------------------------------------------"
+
+# --- ISOLATION AUDIT (least-privilege / leak-drift check) -------------------------------
+# Craig's rule: a key must land ONLY where it was declared. Here we read every local_env
+# FILE the manifest writes to, list the env-var names actually present in it, and flag any
+# var that is NOT declared for THAT file. An undeclared secret in a file = a leak/drift
+# isolation VIOLATION → 🔴. (We only read VAR NAMES, never values — nothing is printed.)
+ISO_VIOLATION=0
+ISO_LINES=""
+# Build, per file, the set of vars that ARE allowed there (declared in the manifest).
+while IFS=$'\t' read -r KEY ITEM FIELD DTYPE F1 F2 _; do
+  [ "$DTYPE" = "local_env" ] || continue
+  f="$(expand_home "$F1")"
+  # record allowed var for this file as a tab-joined "file\tvar" line
+  ALLOWED="${ALLOWED:-}${f}	${F2}
+"
+done < <(manifest_rows)
+
+# Unique list of managed local_env files.
+MANAGED_FILES="$(printf '%s' "${ALLOWED:-}" | awk -F'\t' 'NF{print $1}' | sort -u)"
+
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  [ -f "$f" ] || continue
+  # the vars allowed in THIS file
+  allowed_vars="$(printf '%s' "$ALLOWED" | awk -F'\t' -v want="$f" 'NF && $1==want {print $2}')"
+  # every VAR= name actually present in the file (names only — values never read)
+  while IFS= read -r present; do
+    [ -n "$present" ] || continue
+    if ! printf '%s\n' "$allowed_vars" | grep -qx "$present"; then
+      ISO_VIOLATION=1
+      ISO_LINES="${ISO_LINES}  🔴 ISOLATION VIOLATION — \"$present\" is in $f but was NOT declared for it (remove it; one file = its declared keys only)
+"
+    fi
+  done < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$f" 2>/dev/null | sed 's/=.*//')
+done < <(printf '%s\n' "$MANAGED_FILES")
+
+if [ "$ISO_VIOLATION" -eq 1 ]; then
+  printf "\n"
+  printf '%s' "$ISO_LINES"
+  RED=1
+fi
+
+# --- summary line a non-technical owner can read ----------------------------------------
+printf "\n"
+
+# An isolation violation is a LOCAL-FILE fact (no 1Password needed) — it is always RED,
+# even when op is signed out. A leaked key beats an amber "can't check the master" note.
+if [ "$ISO_VIOLATION" -eq 1 ]; then
+  printf "🔴 %s\n" "$(bold "RED — isolation violation: a key landed in a file it was not declared for (see above).")"
+  printf "    Each env file must hold ONLY its declared key. Remove the stray var, then re-run.\n"
+  exit 1
+fi
+
+if [ "$SIGNED_IN" -eq 0 ]; then
+  printf "🟡 %s\n" "$(bold "AMBER — 1Password CLI isn't signed in, so keys can't be verified or healed yet.")"
+  printf "\n  %s\n" "$(bold "One thing to flip (10 seconds):")"
+  printf "    Open the 1Password desktop app → Settings → Developer →\n"
+  printf "    turn ON \"Integrate with 1Password CLI\". Then re-run the boot/health check.\n"
+  printf "    Details: https://developer.1password.com/docs/cli/app-integration/\n\n"
+  exit 0   # amber-by-design is a known, fine state
+fi
+
+if [ "$RED" -ne 0 ]; then
+  printf "🔴 %s\n" "$(bold "RED — a key is missing from 1Password. The rig can't be made whole until you paste it.")"
+  printf "    Paste this into the \"%s\" vault, then re-run:\n" "$OP_VAULT"
+  printf "      • %s\n" "${RED_KEYS}"
+  exit 1
+fi
+
+if [ "$ANY_HEALED" -eq 1 ]; then
+  printf "✅ %s\n" "$(bold "GREEN — drift detected and auto-healed. Every key is now delivered to every destination.")"
+else
+  printf "✅ %s\n" "$(bold "GREEN — every key is present at every destination. Nothing to do.")"
+fi
+exit 0

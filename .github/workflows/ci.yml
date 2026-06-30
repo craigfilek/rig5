@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: ShellCheck (respects ./.shellcheckrc)
+        run: |
+          shellcheck --version
+          shellcheck install.sh loop-tick.sh keys/keys-sync keys/keys-doctor keys/loop/keys-loop-run
+
+      - name: Syntax check (bash -n)
+        run: |
+          for f in install.sh loop-tick.sh keys/keys-sync keys/keys-doctor keys/loop/keys-loop-run; do
+            bash -n "$f" && echo "ok  $f"
+          done
+
+      - name: Install bats
+        run: sudo apt-get update && sudo apt-get install -y bats
+
+      - name: Run tests
+        run: bats tests/

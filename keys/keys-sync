@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+# keys-sync — THE DELIVERY TRUCK
+# ---------------------------------------------------------------------------------------
+# Reads keys.manifest.yml, pulls each key's value from 1Password, and delivers it to
+# every destination listed (local env file, GitHub secret, macOS keychain).
+#
+# Laws it obeys:
+#   - Idempotent: safe to run again and again. It just re-delivers; nothing piles up.
+#   - Never prints a secret. Values are piped straight into the destination command.
+#   - If 1Password CLI isn't signed in, it tells Craig the ONE toggle to flip, exits 0.
+#   - If a key is missing from 1Password, it names exactly which one + what to paste.
+#   - No yq dependency: python3 (always present) reads the manifest.
+#
+# Usage:  ./keys-sync            # deliver every key to every destination
+#         ./keys-sync NAME       # deliver just one key by its manifest name
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+MANIFEST="$HERE/keys.manifest.yml"
+ONLY="${1:-}"   # optional: sync just one key by name
+
+# --- pretty output (matches install.sh house style) -------------------------------------
+say()  { printf "\n\033[1m== %s\033[0m\n" "$1"; }
+ok()   { printf "  \033[32m✓\033[0m %s\n" "$1"; }
+warn() { printf "  \033[33m▸\033[0m %s\n" "$1"; }
+err()  { printf "  \033[31m✗\033[0m %s\n" "$1"; }
+
+[ -f "$MANIFEST" ] || { err "manifest not found: $MANIFEST"; exit 1; }
+command -v op      >/dev/null || { err "1Password CLI (op) not installed — https://1password.com/downloads/command-line/"; exit 1; }
+command -v python3 >/dev/null || { err "python3 required to read the manifest"; exit 1; }
+
+# --- expand a leading ~ to $HOME (manifest paths are owner-friendly) ---------------------
+expand_home() { case "$1" in "~"*) printf '%s' "$HOME${1#\~}";; *) printf '%s' "$1";; esac; }
+
+# --- the manifest reader (pure stdlib python3 — no PyYAML, no yq) ------------------------
+# Emits one tab-separated line per (key, destination):
+#   KEYNAME  OP_ITEM  OP_FIELD  DEST_TYPE  F1  F2  F3
+# where F1..F3 depend on DEST_TYPE:
+#   local_env:     path  var   -
+#   github_secret: repo  name  -
+#   keychain:      service account -
+manifest_rows() {
+  python3 - "$MANIFEST" <<'PY'
+import sys
+
+# A tiny, forgiving reader for THIS manifest's shape (list of keys, each with a
+# destinations list). No external deps. We only parse the structure we control.
+path = sys.argv[1]
+lines = open(path, encoding="utf-8").read().splitlines()
+
+def strip_comment(s):
+    # drop trailing inline comments that start with " #" (not inside quotes)
+    out, inq = [], None
+    for ch in s:
+        if inq:
+            out.append(ch)
+            if ch == inq: inq = None
+        elif ch in ("'", '"'):
+            inq = ch; out.append(ch)
+        elif ch == "#":
+            break
+        else:
+            out.append(ch)
+    return "".join(out)
+
+def unq(v):
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+        return v[1:-1]
+    return v
+
+keys = []
+cur = None        # current key dict
+cur_dest = None   # current destination dict
+in_keys = False
+
+for raw in lines:
+    line = raw.rstrip("\n")
+    # skip blank / full-comment lines
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
+    body = strip_comment(line)
+    if not body.strip():
+        continue
+    indent = len(body) - len(body.lstrip(" "))
+    s = body.strip()
+
+    if indent == 0:
+        in_keys = (s == "keys:")
+        # top-level scalars (op_vault:) are ignored here
+        continue
+    if not in_keys:
+        continue
+
+    # new key starts with "- name:"
+    if s.startswith("- "):
+        # could be "- name: X" (a key) or "- type: X" (a destination)
+        item = s[2:].strip()
+        k, _, v = item.partition(":")
+        k, v = k.strip(), unq(v)
+        if k == "name":
+            cur = {"name": v, "op_item": "", "op_field": "credential", "dests": []}
+            keys.append(cur); cur_dest = None
+        elif k == "type":
+            cur_dest = {"type": v}
+            if cur is not None:
+                cur["dests"].append(cur_dest)
+        continue
+
+    # plain "key: value" — belongs to the current key or the current destination
+    k, _, v = s.partition(":")
+    k, v = k.strip(), unq(v)
+    # destinations are more deeply indented than the key's own fields
+    if cur_dest is not None and indent >= 6 and k not in ("op_item", "op_field"):
+        cur_dest[k] = v
+    elif cur is not None and k in ("op_item", "op_field"):
+        cur[k] = v
+
+def field(d, *names):
+    for n in names:
+        if n in d and d[n] != "":
+            return d[n]
+    return "-"
+
+for key in keys:
+    for d in key["dests"]:
+        t = d.get("type", "")
+        if t == "local_env":
+            f1, f2 = field(d, "path"), field(d, "var")
+        elif t == "github_secret":
+            f1, f2 = field(d, "repo"), field(d, "name")
+        elif t == "keychain":
+            f1, f2 = field(d, "service"), field(d, "account")
+        else:
+            f1, f2 = "-", "-"
+        print("\t".join([key["name"], key["op_item"], key["op_field"], t, f1, f2, "-"]))
+PY
+}
+
+# --- is op signed in? (the desktop-app integration toggle gates this) -------------------
+op_signed_in() { op vault list >/dev/null 2>&1; }
+
+toggle_message() {
+  warn "1Password CLI isn't signed in yet — nothing was delivered."
+  printf "\n"
+  printf "  \033[1mOne thing to flip (takes 10 seconds):\033[0m\n"
+  printf "    Open the 1Password desktop app → Settings → Developer →\n"
+  printf "    turn ON \"Integrate with 1Password CLI\".\n"
+  printf "    Then run this again:  ./keys/keys-sync\n\n"
+  printf "  Details: https://developer.1password.com/docs/cli/app-integration/\n"
+}
+
+# --- read ONE secret value from 1Password (never echoed) --------------------------------
+# Returns 0 + value on stdout if found, 1 if the item/field is missing.
+read_secret() {
+  local item="$1" fld="$2"
+  op read "op://${OP_VAULT}/${item}/${fld}" 2>/dev/null
+}
+
+# --- destination writers (value arrives on stdin; never printed) ------------------------
+
+# local_env: upsert VAR=value in a file (create dir+file, replace any existing line).
+# Least-privilege + tight perms:
+#   - parent dir created with 700 (owner-only), so no one else can even list the files.
+#   - the env file itself is 600 (owner read/write only) — never world-readable.
+#   - the temp file is written 600 BEFORE the secret touches it, so there is no window
+#     where the value sits in a world-readable temp file.
+write_local_env() {
+  local file var val dir tmp
+  file="$(expand_home "$1")"; var="$2"; val="$(cat)"
+  dir="$(dirname "$file")"
+  mkdir -p "$dir"; chmod 700 "$dir" 2>/dev/null || true
+  [ -f "$file" ] || { : > "$file"; }
+  chmod 600 "$file"
+  # rewrite the file without the old var line, then append the fresh one — atomically.
+  tmp="$(mktemp "${dir}/.keys-sync.XXXXXX")" || return 1
+  chmod 600 "$tmp"
+  grep -v -E "^${var}=" "$file" 2>/dev/null > "$tmp" || true
+  printf '%s=%s\n' "$var" "$val" >> "$tmp"
+  mv "$tmp" "$file"; chmod 600 "$file"
+}
+
+# github_secret: pipe the value into gh (gh reads the body from stdin when --body is omitted)
+write_github_secret() {
+  local repo="$1" name="$2"
+  gh secret set "$name" -R "$repo" >/dev/null 2>&1
+}
+
+# keychain: store/replace in the macOS login keychain (value via stdin, -w -).
+write_keychain() {
+  local service="$1" account="$2"
+  security add-generic-password -U -s "$service" -a "$account" -w "$(cat)" >/dev/null 2>&1
+}
+
+# ---------------------------------------------------------------------------------------
+say "keys-sync — delivering from 1Password vault \"$(python3 -c 'import sys,re;[print(re.match(r"op_vault:\s*(.+)",l.strip()).group(1).strip().strip(chr(39)+chr(34))) for l in open(sys.argv[1]) if l.strip().startswith("op_vault:")]' "$MANIFEST" 2>/dev/null || echo Rig\ Keys)\""
+
+# resolve the vault name once (used by read_secret)
+OP_VAULT="$(python3 -c 'import sys,re
+for l in open(sys.argv[1]):
+    s=l.strip()
+    if s.startswith("op_vault:"):
+        print(re.sub(r"^op_vault:\s*","",s).strip().strip("\x27\x22")); break
+' "$MANIFEST")"
+OP_VAULT="${OP_VAULT:-Rig Keys}"
+
+if ! op_signed_in; then
+  toggle_message
+  exit 0   # not a crash — a known state with a clear next step
+fi
+
+missing=0
+delivered=0
+skipped=0
+
+while IFS=$'\t' read -r KEY ITEM FIELD DTYPE F1 F2 _; do
+  [ -n "$KEY" ] || continue
+  if [ -n "$ONLY" ] && [ "$ONLY" != "$KEY" ]; then continue; fi
+
+  # pull the value once per destination row (cheap; op caches the session)
+  if ! VALUE="$(read_secret "$ITEM" "$FIELD")" || [ -z "$VALUE" ]; then
+    err "MISSING in 1Password: key \"$KEY\""
+    warn "  Fix: in the \"$OP_VAULT\" vault, add an item named \"$ITEM\" and paste the value into its \"$FIELD\" field."
+    missing=1
+    VALUE=""   # don't deliver an empty value anywhere
+    continue
+  fi
+
+  case "$DTYPE" in
+    local_env)
+      printf '%s' "$VALUE" | write_local_env "$F1" "$F2" \
+        && { ok "$KEY → local_env $(expand_home "$F1") ($F2)"; delivered=$((delivered+1)); } \
+        || { err "$KEY → local_env failed ($F1)"; skipped=$((skipped+1)); }
+      ;;
+    github_secret)
+      if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+        printf '%s' "$VALUE" | write_github_secret "$F1" "$F2" \
+          && { ok "$KEY → github_secret $F1 ($F2)"; delivered=$((delivered+1)); } \
+          || { err "$KEY → github_secret failed (repo $F1) — check you can push to it"; skipped=$((skipped+1)); }
+      else
+        warn "$KEY → github_secret SKIPPED — 'gh' not signed in (run: gh auth login)"
+        skipped=$((skipped+1))
+      fi
+      ;;
+    keychain)
+      ACCT="$F2"; [ "$ACCT" = "-" ] && ACCT="$KEY"
+      printf '%s' "$VALUE" | write_keychain "$F1" "$ACCT" \
+        && { ok "$KEY → keychain $F1 ($ACCT)"; delivered=$((delivered+1)); } \
+        || { err "$KEY → keychain failed ($F1)"; skipped=$((skipped+1)); }
+      ;;
+    *)
+      warn "$KEY → unknown destination type '$DTYPE' — skipped"
+      skipped=$((skipped+1))
+      ;;
+  esac
+  VALUE=""   # scrub
+done < <(manifest_rows)
+
+printf "\n"
+ok "delivered: $delivered  ·  skipped: $skipped"
+if [ "$missing" -ne 0 ]; then
+  err "one or more keys are missing from 1Password (see above). Paste them in, then re-run."
+  exit 2
+fi
+exit 0

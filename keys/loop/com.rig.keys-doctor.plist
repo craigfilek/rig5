@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.rig.keys-doctor — the self-healing keys loop (macOS LaunchAgent, user GUI domain).
+
+  It runs keys-loop-run on a schedule. keys-loop-run calls keys-doctor, which auto-heals
+  key drift by calling keys-sync, logs every lap, and pings Craig ONCE only on a true RED.
+
+  __RUNNER__ is filled in by install.sh with the absolute path to keys/loop/keys-loop-run.
+  Install (idempotent):  launchctl bootstrap gui/$UID <this-plist>   (install.sh does it).
+  This plist lives in the repo as the portable template; the installed copy goes to
+  ~/Library/LaunchAgents/com.rig.keys-doctor.plist.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.rig.keys-doctor</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__RUNNER__</string>
+    </array>
+
+    <!-- run once at login… -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- …and every 4 hours after that (14400 seconds). -->
+    <key>StartInterval</key>
+    <integer>14400</integer>
+
+    <!-- keys-loop-run does its own logging; capture anything stray too. -->
+    <key>StandardOutPath</key>
+    <string>/tmp/rig-keys-doctor.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/rig-keys-doctor.err.log</string>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

@@ -1,0 +1,56 @@
+# keys.manifest.yml — THE PACKING LIST (one source of truth for every key the rig needs)
+# ---------------------------------------------------------------------------------------
+# Plain English: this file lists every secret key the rig depends on, and exactly WHERE
+# each one has to be delivered so nothing breaks. The keys themselves do NOT live here —
+# they live in 1Password (the master of record). This file is just the shipping label.
+#
+# *** THIS FILE IS THE PORTABLE SOURCE OF TRUTH. ***
+# It travels INSIDE this installer repo, so every future rig you stand up inherits the
+# exact key list automatically. A fresh rig + one run of `keys-sync` = whole again.
+#
+# ISOLATION LAW (every key handled the same, kept 100% isolated) -------------------------
+#   1. ONE key = ONE 1Password item = ONE purpose. Never stuff two secrets in one item.
+#   2. LEAST-PRIVILEGE DELIVERY. A key is written ONLY to the destinations in its own
+#      block below — nowhere else. There is NO shared "dump everything" env file.
+#   3. SEPARATE, PURPOSE-SCOPED env files. Each local_env file is named for its consumer.
+#   keys-doctor flags any key landing in a file it was NOT declared for as a 🔴.
+#
+# How the pieces fit:
+#   1Password  = the master vault where the real key values live (never in git).
+#   this file  = the packing list (which key goes where).
+#   keys-sync  = the delivery truck (pulls from 1Password, drops each key at its homes).
+#   keys-doctor= the smoke alarm (checks every destination has its key; heals drift).
+#
+# To ADD A KEY:
+#   1. Add an item to the 1Password vault named below (value in the "credential" field).
+#   2. Copy one block under `keys:` and edit the name + destination.
+#   3. Run  ./keys/keys-sync  once.
+#
+# DESTINATION TYPES:
+#   local_env     -> write VAR=value into a .env file   (fields: path, var)
+#   github_secret -> set a GitHub Actions secret on a repo  (fields: repo, name)
+#   keychain      -> store in the macOS login keychain  (fields: service, account)
+#
+# The entries below are EXAMPLES — replace them with your own keys.
+
+op_vault: "Rig Keys"
+
+keys:
+  # --- Anthropic (Claude) — the brain. Delivered to its own purpose-scoped env file.
+  - name: ANTHROPIC_API_KEY
+    op_item: "ANTHROPIC_API_KEY"
+    op_field: credential
+    destinations:
+      - type: local_env
+        path: ~/.config/rig/keys.d/anthropic.env
+        var: ANTHROPIC_API_KEY
+
+  # --- Telegram bot token — example of a GitHub Actions secret destination.
+  #     Point `repo` at YOUR repo (owner/name) that runs the workflow needing it.
+  - name: TELEGRAM_BOT_TOKEN
+    op_item: "TELEGRAM_BOT_TOKEN"
+    op_field: credential
+    destinations:
+      - type: github_secret
+        repo: OWNER/REPO            # <-- your repo, e.g. you/your-rig
+        name: TELEGRAM_BOT_TOKEN

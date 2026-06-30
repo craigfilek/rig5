@@ -1,0 +1,3 @@
+# Code owners — who must be requested for review. The owner merges; the rig never
+# merges its own. Default owner for everything in this repo:
+* @craigfilek

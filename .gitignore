@@ -1,0 +1,18 @@
+# per-instance output never ships from the kit (the kit OWN CLAUDE.md = the installer brain, DOES ship)
+SOUL.md
+FOCUS.md
+context/
+memory/
+.env
+.DS_Store
+
+# ── keys vault — a real secret value must NEVER reach git ─────────────────────
+# The packing list (keys/keys.manifest.yml) DOES ship — it holds no values.
+# Anything that could hold a real key value is blocked here, belt-and-suspenders.
+*.env
+keys.env
+keys.d/
+.config/rig/
+keys/loop/*.log
+*.secret
+.keys-sync.*

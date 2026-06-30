@@ -1,0 +1,15 @@
+# ShellCheck conventions for this repo.
+# Every disable here is a DELIBERATE idiom in these scripts, not a swept-under bug.
+# Real bugs (SC2086 word-splitting, unused vars) stay ON and are fixed in-line.
+
+# SC2016: printf intentionally emits literal markdown ($, backticks) into template
+#         files (CONTEXT.md / MEMORY.md stubs). Nothing is meant to expand.
+disable=SC2016
+
+# SC2012: `ls` is used only on small, controlled, sorted globs (work-order queue),
+#         where filenames are our own dated slugs — `find` buys nothing here.
+disable=SC2012
+
+# SC2015: the `cmd && { report-ok } || { report-err }` reporting idiom — the middle
+#         block is only counters + an `ok` print, which never fails, so C can't misfire.
+disable=SC2015

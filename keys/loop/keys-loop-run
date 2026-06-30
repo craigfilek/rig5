@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# keys-loop-run — the self-healing heartbeat (called by the launchd LaunchAgent)
+# ---------------------------------------------------------------------------------------
+# What it does, on a schedule (every 4 hours + at login):
+#   1. Runs keys-doctor. keys-doctor already AUTO-HEALS drift (it calls keys-sync when a
+#      destination is missing a key that 1Password still has). So most laps just confirm green.
+#   2. Logs every run to ~/Library/Logs/rig-keys-doctor.log (one timestamped block).
+#   3. Pings Craig ONCE — a macOS notification + a one-line TODO in the log — ONLY on a
+#      true RED (a key genuinely missing from 1Password, which can't self-heal, OR an
+#      isolation violation). It stays SILENT on green and on amber (op signed out). No nag.
+#
+# Why this is the secure place: it runs LOCALLY on the Mac, where the 1Password app +
+# Touch ID live. Keys are read from 1Password and written only to their local destinations
+# (or pushed to GitHub as already-encrypted secrets via gh). Nothing secret leaves the Mac.
+#
+# Exit: always 0. The loop must never wedge launchd. keys-doctor's own exit code is what
+# we read to decide whether to ping — we don't propagate it.
+set -uo pipefail
+
+LOG="$HOME/Library/Logs/rig-keys-doctor.log"
+TODO_LOG="$HOME/Library/Logs/rig-keys-todo.log"
+
+# Resolve keys-doctor: prefer the PATH symlink install.sh creates, else a sibling copy.
+DOCTOR=""
+if command -v keys-doctor >/dev/null 2>&1; then
+  DOCTOR="$(command -v keys-doctor)"
+elif [ -x "$HOME/.local/bin/keys-doctor" ]; then
+  DOCTOR="$HOME/.local/bin/keys-doctor"
+else
+  # last resort: the copy that ships beside this script (keys/loop/ → keys/keys-doctor)
+  HERE="$(cd "$(dirname "$0")" && pwd)"
+  [ -x "$HERE/../keys-doctor" ] && DOCTOR="$HERE/../keys-doctor"
+fi
+
+mkdir -p "$(dirname "$LOG")"
+
+STAMP="$(date '+%F %T')"
+{
+  printf '\n===== keys-loop-run %s =====\n' "$STAMP"
+} >> "$LOG"
+
+if [ -z "$DOCTOR" ]; then
+  printf '%s  WARN keys-doctor not found on PATH or beside this script — skipped.\n' "$STAMP" >> "$LOG"
+  exit 0
+fi
+
+# Run the doctor; capture its output to the log; remember its exit code.
+# (keys-doctor never prints a secret value — only key NAMES and statuses.)
+OUT="$("$DOCTOR" 2>&1)"; RC=$?
+printf '%s\n' "$OUT" >> "$LOG"
+
+# RC: 0 = green or amber-by-design (silent). non-zero = a real RED we cannot self-heal.
+if [ "$RC" -ne 0 ]; then
+  # one TODO line (machine + human readable) so there's a durable record beyond the bell
+  printf '%s  RED keys-doctor needs you: a key is missing from 1Password (or an isolation violation). Open the "Rig Keys" vault and paste the named key, then it self-heals.\n' "$STAMP" >> "$TODO_LOG"
+
+  # one macOS notification — fire-and-forget, never let it fail the loop
+  if command -v osascript >/dev/null 2>&1; then
+    osascript -e 'display notification "A key is missing from 1Password (or isolation violation). See ~/Library/Logs/rig-keys-todo.log" with title "Rig Keys — action needed" sound name "Glass"' >/dev/null 2>&1 || true
+  fi
+fi
+
+exit 0
