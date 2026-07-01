@@ -19,33 +19,35 @@ The whole DNA is three files:
 - **LOOP.md** — the engine: goal → reality → ONE move → do → log → repeat.
 - **LOG.md** — the memory. Every lap appends what happened + the lesson. Append-only, never rewritten.
 
-## The 4 DNA rules (never break)
-1. **Birth** — every folder is a cell born with its job stated and a place to log.
-2. **Split** — when a cell does two jobs, split it into two cells.
-3. **Ladder** — every cell ladders UP to the North Star and DOWN to one next action. No chit-chat.
+## The 5 DNA rules (never break — full text in `LICENSE.md`)
+1. **Birth** — every folder is a cell born with `GOAL.md` + `LOG.md`. No empty rooms.
+2. **Split** — when a cell does two jobs, split it into two cells; the child inherits the DNA.
+3. **Ladder** — every cell ladders UP to the North Star and DOWN to one next action. No orphans.
 4. **Compost** — never delete. Retired work moves to `archive/`, mined for signal.
+5. **Board** — a module is a folder on THIS repo; it earns its own repo only when it ships, and plugs
+   back by reference (clone/package/symlink) — never a `.git` nested inside the board.
 
-## Folder map (the rooms)
-| Folder | Holds |
+## The cells (the rooms — each a folder that's alive)
+| Folder | Its job |
 |---|---|
-| `memory/` | working brain — `MEMORY.md` index + the vault symlink (the ocean floor) |
-| `concepts/` | canon claims — evergreen, high-salience gbrain prefix |
-| `daily/` | raw dated capture — decays by design; promote or kill weekly |
-| `decisions/` | `log.md` — the dated decision trail |
+| `life/` | run the owner's personal life — calendar, health, focus (protect the operator) |
+| `ventures/` | spin up apps & businesses → cashflow; each app a child cell |
+| `content/` | content that markets the ventures AND sharpens the owner's thinking |
 | `archive/` | composted cells — never deleted, mined for signal |
-| `work/` | work-OUT conductor — `orders/` queue; the loop picks ONE, builds it, logs |
+
+Each cell is born with `GOAL.md` + `LOG.md` and spawns child cells as jobs grow. **There is no separate
+memory/ or decisions/ folder** — each cell logs its own, and gbrain indexes across ALL of them. The LOGs
+plus the brain ARE the memory. The vault (`vault/`, symlinked to Obsidian) is the durable ocean floor.
 
 ## Routing table
 | Task | Go to | Read | Skill |
 |------|-------|------|-------|
 | Run a lap | (root) | `LOOP.md` | (none) |
-| Do the ONE move | `work/` | `work/CONTEXT.md` | (none) |
-| File a work order | `work/orders/` | `work/CONTEXT.md` | (none) |
+| Pick + do the ONE move | walk the cells | each cell's `GOAL.md` + `LOG.md` | (none) |
 | Recall what I know about X | (root) | `gbrain query "..."` | gbrain |
-| Capture a fact or idea | `concepts/` or `daily/` | room `CONTEXT.md` | (none) |
-| Log a decision | `decisions/` | `decisions/log.md` | (none) |
-| Append a lesson | (root) | `LOG.md` | (none) |
-| Build a new room | (root) | (this Map) | `/jvc` |
+| Capture a fact / log a lesson | the cell it belongs to (or root `LOG.md`) | that cell's `LOG.md` | (none) |
+| Make this rig mine | (root) | `ceo-interview.md` | `/onboard` |
+| Build a new cell | (root) | `LICENSE.md` (the DNA) | `/jvc` |
 
 ## The laws
 - **JVC is the law.** Folders over agents, layers over libraries. New folders born via `/jvc`, not impulse.
