@@ -17,5 +17,5 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - CI: ShellCheck + `bash -n` + bats tests on every push.
 - Front door: `README.md`, `LICENSE` (MIT), `CONTRIBUTING.md`.
 
-[Unreleased]: https://github.com/craigfilek/rig5/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/craigfilek/rig5/releases/tag/v0.1.0
+[Unreleased]: https://github.com/craigfilek/fpm-agentic-os-5/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/craigfilek/fpm-agentic-os-5/releases/tag/v0.1.0

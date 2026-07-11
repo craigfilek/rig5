@@ -13,8 +13,8 @@ work. Everything else (SIFT, the departments) layers on top later.
 ## Quick start
 
 ```bash
-git clone https://github.com/craigfilek/rig5.git
-cd rig5
+git clone https://github.com/craigfilek/fpm-agentic-os-5.git
+cd fpm-agentic-os-5
 ./install.sh ~/.claude        # installs flat into the Claude home (default)
 ```
 
