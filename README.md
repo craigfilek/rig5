@@ -69,3 +69,10 @@ auto-heals drift. Full detail: [`keys/README.md`](keys/README.md).
 ## License
 
 [MIT](LICENSE) — see the file. Swap it if you want a different posture.
+
+## Lineage
+
+Earlier public artifacts of this project live in [`archive/`](archive/):
+the Build-3 kit (`archive/build-3-kit/`) and the original one-page rig
+explainer (`archive/rig-explainer/`). Historical, unmaintained, kept with
+full git history. See `archive/CONTEXT.md`.

@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The rig — lap, storage before/after, and the GSD+STC roll-up</title>
+<style>
+  :root{
+    --bg:#0e1016; --canvas:#11131c; --node:#181b27; --node2:#1e2230;
+    --ink:#e9edf6; --dim:#9aa3b8; --line:#2b3146;
+    --blue:#6ea8ff; --green:#46d39a; --amber:#f5b840; --red:#ff6b6b;
+    --purple:#b08cff; --teal:#42d4d4; --pink:#ff8ad1; --orange:#ff9d5c; --grey:#8a93a8;
+    --mono:'SF Mono',ui-monospace,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1900px;margin:0 auto;padding:34px 22px 70px;}
+  h1{font-size:26px;margin:0 0 4px;letter-spacing:-.4px;}
+  h1 b{color:var(--blue);}
+  .lede{color:var(--dim);font-size:14px;margin:0 0 4px;max-width:920px;}
+  .stamp{font-family:var(--mono);font-size:11.5px;color:#6b7388;margin-bottom:14px;}
+
+  .elegend{display:flex;flex-wrap:wrap;gap:16px;align-items:center;font-size:12.5px;color:var(--dim);margin:0 0 12px;}
+  .elegend span{display:inline-flex;align-items:center;gap:8px;}
+  .ln{width:34px;height:0;border-top-width:3px;border-top-style:solid;display:inline-block;border-radius:2px;}
+  .ln.g{border-color:var(--green);} .ln.a{border-color:var(--amber);border-top-style:dashed;}
+  .ln.r{border-color:var(--red);border-top-style:dotted;}
+
+  .toolbar{display:flex;align-items:center;gap:12px;margin-bottom:8px;}
+  .btn{font-family:var(--sans);font-size:12.5px;font-weight:600;color:#06101f;background:var(--green);
+    border:none;border-radius:9px;padding:8px 15px;cursor:pointer;box-shadow:0 3px 10px rgba(70,211,154,.25);}
+  .btn:hover{filter:brightness(1.08);}
+  .btn.ghost{background:var(--node2);color:var(--ink);border:1px solid var(--line);box-shadow:none;}
+  .toolbar .hint{font-size:12px;color:var(--dim);}
+
+  .scroll{overflow-x:auto;border:1px solid var(--line);border-radius:16px;margin-bottom:6px;background:
+    radial-gradient(circle, #232a3d 1px, transparent 1px);
+    background-size:22px 22px;background-color:var(--canvas);}
+  .canvas{position:relative;}
+  svg.edges{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;}
+
+  .node{position:absolute;background:var(--node);border:1px solid var(--line);
+    border-radius:13px;z-index:2;display:flex;gap:9px;padding:10px 11px;box-shadow:0 6px 18px rgba(0,0,0,.35);
+    cursor:grab;user-select:none;touch-action:none;}
+  .node.dragging{cursor:grabbing;box-shadow:0 12px 30px rgba(0,0,0,.55);border-color:#4a5479;z-index:5;}
+  .node .chip{flex:0 0 34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+    font-family:var(--mono);font-weight:700;font-size:10px;color:#0b0e16;letter-spacing:.2px;}
+  .node .body{min-width:0;}
+  .node .ttl{font-size:13px;font-weight:650;line-height:1.12;margin:1px 0 2px;}
+  .node .sub{font-size:10.4px;color:var(--dim);line-height:1.22;}
+  .node .st{position:absolute;top:8px;right:10px;width:9px;height:9px;border-radius:50%;}
+  .node .foot{position:absolute;bottom:5px;left:55px;font-family:var(--mono);font-size:8.5px;color:#6b7388;}
+  .st.live{background:var(--green);} .st.hand{background:var(--amber);} .st.todo{background:var(--red);}
+
+  .node.trigger{border-color:#5e3a4a;background:linear-gradient(180deg,#221620,#181b27);}
+  .node.trigger .chip{background:var(--pink);}
+  .node.gate{border-color:#5e4a1f;background:linear-gradient(180deg,#221d10,#181b27);}
+  .node.gate .chip{background:var(--amber);}
+  .node.star{border-color:#1f5e46;background:linear-gradient(180deg,#10241b,#181b27);box-shadow:0 0 0 1px #1f5e46,0 8px 22px rgba(0,0,0,.45);}
+  .node.star .chip{background:var(--green);}
+  .node.do{border-color:#5e4a1f;background:linear-gradient(180deg,#241d10,#181b27);box-shadow:0 0 0 1px #5e4a1f,0 8px 22px rgba(0,0,0,.45);}
+  .node.do .chip{background:var(--amber);}
+  .c-blue .chip{background:var(--blue);} .c-teal .chip{background:var(--teal);}
+  .c-purple .chip{background:var(--purple);} .c-orange .chip{background:var(--orange);}
+  .c-green .chip{background:var(--green);} .c-pink .chip{background:var(--pink);}
+  .c-grey .chip{background:var(--grey);}
+
+  .cap{position:absolute;top:14px;font-family:var(--mono);font-size:10px;letter-spacing:1.4px;
+    text-transform:uppercase;color:#566081;z-index:1;}
+
+  .elab{position:absolute;z-index:3;transform:translate(-50%,-50%);max-width:104px;text-align:center;
+    font-family:var(--mono);font-size:8.5px;line-height:1.2;padding:3px 5px;border-radius:7px;border:1px solid;pointer-events:none;}
+  .elab.a{color:#ffd687;border-color:#5e4a1f;background:#231d10;}
+  .elab.r{color:#ffb3b3;border-color:#5e2424;background:#251313;}
+  .elab.g{color:#9be7c4;border-color:#1f5e46;background:#102019;}
+
+  .skipnote{position:absolute;z-index:2;font-size:10.7px;color:var(--dim);
+    background:#15171f;border:1px dashed #394056;border-radius:10px;padding:8px 11px;line-height:1.34;max-width:340px;}
+  .skipnote.warn{color:#ffb3b3;background:#1c1115;border-color:#5e2424;}
+  .skipnote b{color:var(--ink);} .skipnote.warn b{color:#ff8a8a;}
+
+  h2{font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink);
+    border-top:1px solid var(--line);padding-top:22px;margin:34px 0 4px;}
+  h2 .tag{font-family:var(--mono);font-size:10px;padding:2px 8px;border-radius:6px;margin-left:10px;vertical-align:middle;}
+  h2 .tag.before{color:#ffb3b3;border:1px solid #5e2424;}
+  h2 .tag.after{color:#9be7c4;border:1px solid #1f5e46;}
+  .sublede{color:var(--dim);font-size:12.5px;margin:2px 0 12px;max-width:900px;}
+
+  .steps{display:grid;grid-template-columns:repeat(2,1fr);gap:9px 26px;margin-top:6px;}
+  @media(max-width:820px){.steps{grid-template-columns:1fr;}}
+  .step{display:flex;gap:11px;font-size:12.7px;line-height:1.4;}
+  .step .num{flex:0 0 23px;height:23px;border-radius:50%;background:var(--node2);border:1px solid var(--line);
+    font-family:var(--mono);font-size:11px;font-weight:700;color:var(--blue);display:flex;align-items:center;justify-content:center;}
+  .step b{color:var(--ink);} .step .d{color:var(--dim);}
+  .step code{font-family:var(--mono);font-size:11px;color:var(--teal);}
+
+  footer{margin-top:40px;color:#6b7388;font-size:11.5px;text-align:center;border-top:1px solid var(--line);padding-top:18px;}
+  footer b{color:var(--ink);}
+
+  /* guided narrator */
+  .node.glow{outline:3px solid #ffd687;outline-offset:2px;
+    box-shadow:0 0 0 4px rgba(245,184,64,.30),0 10px 30px rgba(0,0,0,.55);z-index:6;}
+  .canvas.touring .node:not(.glow){opacity:.30;transition:opacity .3s;}
+  #guide{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:50;width:min(780px,94vw);
+    background:linear-gradient(180deg,#1b1f2c,#141722);border:1px solid #34406a;border-radius:16px;
+    box-shadow:0 14px 44px rgba(0,0,0,.62);display:flex;gap:14px;padding:14px 16px;align-items:flex-start;}
+  #guide.hidden{display:none;}
+  .avatar{flex:0 0 64px;height:64px;border-radius:50%;
+    background:radial-gradient(circle at 50% 36%,#7fb3ff,#3a5fd0);position:relative;
+    box-shadow:0 0 0 3px #25408a,0 6px 16px rgba(0,0,0,.5);margin-top:2px;}
+  .avatar .eye{position:absolute;top:23px;width:8px;height:8px;border-radius:50%;background:#0b0e16;}
+  .avatar .eye.l{left:18px;} .avatar .eye.r{right:18px;}
+  .avatar .mouth{position:absolute;left:50%;bottom:15px;transform:translateX(-50%);
+    width:20px;height:4px;border-radius:0 0 12px 12px;background:#0b0e16;transition:height .08s;}
+  .avatar.talking .mouth{height:13px;}
+  .guide-body{flex:1;min-width:0;}
+  .guide-cap{font-size:14.5px;line-height:1.45;color:#e9edf6;min-height:42px;}
+  .guide-sub{font-size:11px;color:#8a93a8;margin-top:5px;}
+  .guide-ctl{display:flex;gap:8px;margin-top:9px;align-items:center;flex-wrap:wrap;}
+  .gbtn{font-size:12px;font-weight:600;border:1px solid #34406a;background:#222a3d;color:#e9edf6;
+    border-radius:8px;padding:6px 12px;cursor:pointer;}
+  .gbtn.main{background:#46d39a;color:#06101f;border:none;}
+  .gbtn:hover{filter:brightness(1.08);}
+  .gprog{font-family:var(--mono);font-size:11px;color:#6b7388;margin-left:auto;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>The rig — the <b>lap</b>, the storage <b>before/after</b>, and the <b>GSD+STC roll-up</b></h1>
+  <p class="lede">Three maps, one page. (1) how a source becomes recallable knowledge. (2) where files live today — the sprawl. (3) the proposed clean shape, plus the engine that rolls every project up into the one next move. Drag any box; click <b>Align all</b> to tidy.</p>
+  <p class="stamp">snapshot 2026-06-06 · concept map · scroll a canvas sideways if cut off →</p>
+
+  <div class="elegend">
+    <span><span class="ln g"></span> clean / runs now</span>
+    <span><span class="ln a"></span> your step / the pull</span>
+    <span><span class="ln r"></span> mess / not crossed yet</span>
+  </div>
+
+  <div class="toolbar">
+    <button class="btn" id="explainBtn">▶ Explain it to me</button>
+    <button class="btn ghost" id="alignBtn">Align all</button>
+    <button class="btn ghost" id="resetBtn">Reset all</button>
+    <span class="hint">drag boxes anywhere — Align tidies them back onto a grid</span>
+  </div>
+
+  <!-- ===================== MAP 1 — THE LAP ===================== -->
+  <h2>1 · The lap <span class="tag after">how a source becomes knowledge</span></h2>
+  <p class="sublede">A public video walks the doors left→right. Five run today; the last two — <b>ship</b> and <b>recall</b> — are the finish line.</p>
+  <div class="scroll">
+    <div class="canvas" id="cv_lap" style="width:1880px;height:560px;">
+      <div class="cap" style="left:24px;">1 · source</div>
+      <div class="cap" style="left:250px;">2 · dump</div>
+      <div class="cap" style="left:468px;">3 · chunk · Haiku</div>
+      <div class="cap" style="left:720px;">4 · sort</div>
+      <div class="cap" style="left:980px;">5 · synthesize</div>
+      <div class="cap" style="left:1232px;">6 · your gate</div>
+      <div class="cap" style="left:1452px;">7 · ship → brain</div>
+      <div class="cap" style="left:1672px;">8 · recall</div>
+      <svg class="edges" id="sv_lap" viewBox="0 0 1880 560" preserveAspectRatio="none">
+        <defs>
+          <marker id="ag" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#46d39a"/></marker>
+          <marker id="aa" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#f5b840"/></marker>
+          <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#ff6b6b"/></marker>
+        </defs>
+        <g id="eg_lap" fill="none" stroke-width="2.4"></g>
+      </svg>
+      <div class="skipnote warn" style="left:24px;top:455px;width:300px;">
+        <b>Leak rule:</b> the chunker runs in the <b>cloud</b>. Public videos fine. <b>Private voice memos must NOT pass through it</b> until a local option is back.
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== MAP 2 — BEFORE (sprawl) ===================== -->
+  <h2>2 · Storage today <span class="tag before">BEFORE — the sprawl</span></h2>
+  <p class="sublede">Too many homes, and the same file lives in two or three of them. That overlap is the "crazy" — there's no single source of truth.</p>
+  <div class="scroll">
+    <div class="canvas" id="cv_before" style="width:1340px;height:520px;">
+      <svg class="edges" id="sv_before" viewBox="0 0 1340 520" preserveAspectRatio="none">
+        <g id="eg_before" fill="none" stroke-width="2.4"></g>
+      </svg>
+      <div class="skipnote warn" style="left:470px;top:430px;width:400px;">
+        <b>The problem:</b> the synthesis page lived in <i>sift AND vault</i>; claims live in <i>sift AND gbrain</i>; project state lives in <i>vault AND handoffs</i>. Same truth, many copies → drift.
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== MAP 3 — AFTER (proposal) ===================== -->
+  <h2>3 · Proposed shape <span class="tag after">AFTER — clean + the roll-up</span></h2>
+  <p class="sublede">Three clean homes on top. Underneath, the engine that converges every project onto ONE move: <b>STC</b> measures each gap (Desired Outcome vs Current Reality), the <b>roll-up</b> groups similar projects, and <b>GSD</b> stars the highest-ROI action that closes the gap to the <b>DO</b>.</p>
+  <div class="scroll">
+    <div class="canvas" id="cv_after" style="width:1700px;height:660px;">
+      <div class="cap" style="left:24px;">storage — 3 clean homes</div>
+      <div class="cap" style="left:24px;top:236px;">the roll-up engine — projects → the one next move</div>
+      <svg class="edges" id="sv_after" viewBox="0 0 1700 660" preserveAspectRatio="none">
+        <g id="eg_after" fill="none" stroke-width="2.4"></g>
+      </svg>
+      <div class="skipnote" style="left:1180px;top:548px;width:330px;">
+        <b>The tension loop (Fritz):</b> the <b>DO</b> pulls; <b>Current Reality</b> is where you are. You do the ★ action → reality moves → the board re-rolls → a new ★. Repeat until DO.
+      </div>
+    </div>
+  </div>
+
+  <h2 style="border:none;padding-top:8px;">How the roll-up converges <span class="tag after">the AFTER engine, in words</span></h2>
+  <div class="steps">
+    <div class="step"><span class="num">1</span><div><b>One brain.</b> <span class="d">Everything you keep → the <code>Obsidian Vault</code>. <code>gbrain</code> just indexes it (numbers copy, rebuildable). <code>sift</code> just carries — nothing permanent lives there.</span></div></div>
+    <div class="step"><span class="num">2</span><div><b>Projects = folders.</b> <span class="d">Every project is a folder in <code>Projects/</code> — prior ones and similar ones, all in one place.</span></div></div>
+    <div class="step"><span class="num">3</span><div><b>STC reads the gap.</b> <span class="d">For each project: what does <b>done</b> look like (Desired Outcome) vs where it <b>really</b> is (Current Reality). The gap is the pull.</span></div></div>
+    <div class="step"><span class="num">4</span><div><b>Roll up the similar.</b> <span class="d">Group related projects so you see <b>one real gap</b>, not twenty scattered ones.</span></div></div>
+    <div class="step"><span class="num">5</span><div><b>GSD ranks by ROI.</b> <span class="d">Score every possible next move by payoff ÷ effort (the <code>BUILD-QUEUE</code> tree) and <b>star the single best one</b>.</span></div></div>
+    <div class="step"><span class="num">6</span><div><b>Do it → reality moves.</b> <span class="d">The ★ action runs through the rig (the lap), Current Reality updates, the board re-rolls. Repeat until you hit the <b>DO</b>.</span></div></div>
+  </div>
+
+  <footer><b>One brain (vault), one index (gbrain), one conveyor (sift)</b> — and on top, a roll-up that always points at the single highest-ROI move toward the Desired Outcome.</footer>
+
+</div>
+
+<div id="guide" class="hidden">
+  <div class="avatar" id="avatar"><span class="eye l"></span><span class="eye r"></span><span class="mouth"></span></div>
+  <div class="guide-body">
+    <div class="guide-cap" id="gcap">…</div>
+    <div class="guide-sub">⏸ Pause anytime to re-read a step at your own pace.</div>
+    <div class="guide-ctl">
+      <button class="gbtn main" id="gplay">⏸ Pause</button>
+      <button class="gbtn" id="gprev">⏮ Back</button>
+      <button class="gbtn" id="gnext">Next ⏭</button>
+      <button class="gbtn" id="gclose">✕ Close</button>
+      <span class="gprog" id="gprog"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+const W=190, H=78;
+const MK={g:'url(#ag)',a:'url(#aa)',r:'url(#ar)'};
+const COL={g:'#46d39a',a:'#f5b840',r:'#ff6b6b'};
+const DASH={g:'',a:'7 6',r:'2 6'};
+
+function buildCanvas(canvasId, svgId, edgeGId, nodes, edges, baseW, baseH){
+  const canvas=document.getElementById(canvasId);
+  const edgeG=document.getElementById(edgeGId);
+  const labels=[];
+  nodes.forEach(n=>{ n.w=n.w||W; n.h=n.h||H; n.hx=n.x; n.hy=n.y; });
+  const byId=Object.fromEntries(nodes.map(n=>[n.id,n]));
+
+  function nodeHTML(n){
+    return `<span class="st ${n.st}"></span><div class="chip">${n.chip}</div>
+      <div class="body"><div class="ttl">${n.ttl}</div><div class="sub">${n.sub}</div></div>
+      ${n.foot?`<div class="foot">${n.foot}</div>`:''}`;
+  }
+  nodes.forEach(n=>{
+    const d=document.createElement('div');
+    d.className='node '+(n.cls||'');
+    d.style.width=n.w+'px'; d.style.height=n.h+'px';
+    d.innerHTML=nodeHTML(n); d.dataset.id=n.id;
+    canvas.appendChild(d); n.el=d; place(n); makeDraggable(n);
+  });
+  edges.forEach(e=>{
+    if(e[3]){ const l=document.createElement('div'); l.className='elab '+e[2];
+      l.textContent=e[3]; canvas.appendChild(l); labels.push({el:l,e}); }
+  });
+  function place(n){ n.el.style.left=n.x+'px'; n.el.style.top=n.y+'px'; }
+  function anchor(n,side){const cx=n.x+n.w/2,cy=n.y+n.h/2;
+    return side==='r'?[n.x+n.w,cy]:side==='l'?[n.x,cy]:side==='t'?[cx,n.y]:[cx,n.y+n.h];}
+  const TAN={r:[1,0],l:[-1,0],t:[0,-1],b:[0,1]};
+  function bez(a,as,b,bs){
+    const [sx,sy]=anchor(a,as),[ex,ey]=anchor(b,bs);
+    const k=Math.min(Math.max(Math.hypot(ex-sx,ey-sy)*0.42,38),150);
+    const ta=TAN[as],tb=TAN[bs];
+    const c1=[sx+ta[0]*k,sy+ta[1]*k], c2=[ex+tb[0]*k,ey+tb[1]*k];
+    return {d:`M${sx},${sy} C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${ex},${ey}`,
+      mid:[(sx+3*c1[0]+3*c2[0]+ex)/8,(sy+3*c1[1]+3*c2[1]+ey)/8]};
+  }
+  function renderEdges(){
+    let s='';
+    edges.forEach(e=>{
+      const a=byId[e[0]],b=byId[e[1]],st=e[2],as=e[4]||'r',bs=e[5]||'l';
+      const g=bez(a,as,b,bs);
+      s+=`<path d="${g.d}" stroke="${COL[st]}" ${DASH[st]?`stroke-dasharray="${DASH[st]}" stroke-linecap="round"`:''} marker-end="${MK[st]}"/>`;
+    });
+    edgeG.innerHTML=s;
+    labels.forEach(L=>{const a=byId[L.e[0]],b=byId[L.e[1]];
+      const g=bez(a,L.e[4]||'r',b,L.e[5]||'l');
+      L.el.style.left=g.mid[0]+'px'; L.el.style.top=(g.mid[1]-14)+'px';});
+  }
+  function makeDraggable(n){
+    n.el.addEventListener('pointerdown',ev=>{
+      ev.preventDefault();
+      const r=canvas.getBoundingClientRect();
+      const ox=ev.clientX-r.left-n.x, oy=ev.clientY-r.top-n.y;
+      n.el.classList.add('dragging'); n.el.setPointerCapture(ev.pointerId);
+      const move=e=>{ const rr=canvas.getBoundingClientRect();
+        n.x=Math.max(0,Math.min(canvas.clientWidth-n.w, e.clientX-rr.left-ox));
+        n.y=Math.max(0,Math.min(canvas.clientHeight-n.h, e.clientY-rr.top-oy));
+        place(n); renderEdges(); };
+      const up=e=>{ n.el.classList.remove('dragging');
+        n.el.removeEventListener('pointermove',move); n.el.removeEventListener('pointerup',up); };
+      n.el.addEventListener('pointermove',move); n.el.addEventListener('pointerup',up);
+    });
+  }
+  renderEdges();
+
+  function tweenTo(getTarget,ms=380){
+    const start=nodes.map(n=>({n,x0:n.x,y0:n.y,...getTarget(n)}));
+    const t0=performance.now();
+    (function step(now){ const p=Math.min(1,(now-t0)/ms), e=1-Math.pow(1-p,3);
+      start.forEach(s=>{ s.n.x=s.x0+(s.tx-s.x0)*e; s.n.y=s.y0+(s.ty-s.y0)*e; place(s.n); });
+      renderEdges(); if(p<1) requestAnimationFrame(step);
+    })(t0);
+  }
+  const COLW=252, ROWH=104, GX0=24, GY0=64;
+  function align(){
+    const cells={}, targets=new Map();
+    [...nodes].sort((a,b)=>(a.y-b.y)||(a.x-b.x)).forEach(n=>{
+      let col=Math.max(0,Math.round((n.x-GX0)/COLW));
+      let row=Math.max(0,Math.round((n.y-GY0)/ROWH));
+      while(cells[col+','+row]) row++;
+      cells[col+','+row]=n.id;
+      targets.set(n.id,{tx:GX0+col*COLW, ty:GY0+row*ROWH});
+    });
+    let maxR=baseW,maxB=baseH;
+    targets.forEach((t,id)=>{const n=byId[id]; maxR=Math.max(maxR,t.tx+n.w+24); maxB=Math.max(maxB,t.ty+n.h+24);});
+    canvas.style.width=maxR+'px'; canvas.style.height=maxB+'px';
+    document.getElementById(svgId).setAttribute('viewBox',`0 0 ${maxR} ${maxB}`);
+    tweenTo(n=>targets.get(n.id));
+  }
+  function reset(){
+    canvas.style.width=baseW+'px'; canvas.style.height=baseH+'px';
+    document.getElementById(svgId).setAttribute('viewBox',`0 0 ${baseW} ${baseH}`);
+    tweenTo(n=>({tx:n.hx,ty:n.hy}));
+  }
+  return {align, reset};
+}
+
+// ---------- MAP 1 — the lap ----------
+const lapNodes=[
+  {id:'src',cls:'trigger',chip:'YT',ttl:'Public video',sub:'paste a URL',st:'live',x:24,y:120},
+  {id:'voice',cls:'c-grey',chip:'REC',ttl:'Private voice memo',sub:'NOT cloud-safe yet',st:'todo',x:24,y:350},
+  {id:'dump',cls:'c-blue',chip:'TXT',ttl:'DUMP',sub:'transcript → markdown',st:'live',x:250,y:120},
+  {id:'chunk',cls:'c-orange',chip:'AI',ttl:'CHUNK — Haiku',sub:'claims · verbatim quotes · 4 buckets → claims',foot:'the crux',st:'live',x:468,y:185,w:216},
+  {id:'claim',cls:'c-green',chip:'CLM',ttl:'claim',sub:'worth remembering',st:'live',x:720,y:70,w:158,h:64},
+  {id:'build',cls:'c-pink',chip:'BLD',ttl:'build',sub:'money idea',st:'live',x:720,y:160,w:158,h:64},
+  {id:'inspo',cls:'c-teal',chip:'INS',ttl:'inspo',sub:"keep, don't act",st:'live',x:720,y:250,w:158,h:64},
+  {id:'drop',cls:'c-grey',chip:'DRP',ttl:'drop',sub:'noise, gone',st:'todo',x:720,y:340,w:158,h:64},
+  {id:'queue',cls:'c-pink',chip:'QUE',ttl:'BUILD-QUEUE',sub:'ranked by ROI · cashflow lane',st:'live',x:980,y:360,w:200,h:64},
+  {id:'synth',cls:'c-purple',chip:'PG',ttl:'SYNTHESIZE',sub:'one page → your vault',st:'live',x:980,y:150,w:200},
+  {id:'gate',cls:'gate',chip:'YOU',ttl:'YOUR GATE',sub:'trust this batch? yes / no',st:'hand',x:1232,y:150,w:190},
+  {id:'ship',cls:'c-green',chip:'SHP',ttl:'SHIP',sub:'claims → gbrain (parked)',st:'todo',x:1452,y:150,w:194},
+  {id:'gbrain',cls:'c-green',chip:'GB',ttl:'gbrain',sub:'your brain-file (index)',st:'todo',x:1672,y:64,w:168},
+  {id:'recall',cls:'c-pink',chip:'ASK',ttl:'RECALL',sub:'ask → cited answer = proven',st:'todo',x:1672,y:280,w:168},
+];
+const lapEdges=[
+  ['src','dump','g'],['voice','chunk','r','blocked: cloud leak'],['dump','chunk','g'],
+  ['chunk','claim','g'],['chunk','build','g'],['chunk','inspo','g'],['chunk','drop','r'],
+  ['claim','synth','g'],['build','queue','g','$ lane'],['synth','gate','g'],
+  ['gate','ship','a','your yes'],['ship','gbrain','r','parked'],['gbrain','recall','r','unproven'],
+];
+
+// ---------- MAP 2 — BEFORE (sprawl) ----------
+const beforeNodes=[
+  {id:'vaultB',cls:'c-purple',chip:'OBS',ttl:'Obsidian Vault',sub:'Inbox · notes · projects · archives · imports — 18+ folders',st:'hand',x:500,y:60,w:330,h:92},
+  {id:'siftB',cls:'c-grey',chip:'SFT',ttl:'sift',sub:'pipeline doors + blog + lab + working files — 12+ folders',st:'todo',x:90,y:80,w:280,h:86},
+  {id:'gbrainB',cls:'c-green',chip:'GB',ttl:'gbrain (the index)',sub:'the search index',st:'todo',x:980,y:80,w:240},
+  {id:'reposB',cls:'c-blue',chip:'REPO',ttl:'Code repos',sub:'your code repos',st:'live',x:90,y:320,w:280},
+  {id:'handoffsB',cls:'c-orange',chip:'HND',ttl:'Handoffs',sub:'planning notes',st:'todo',x:520,y:330,w:290},
+  {id:'atticB',cls:'c-grey',chip:'OLD',ttl:'Archive + backups',sub:'archived junk + DR copies',st:'todo',x:980,y:320,w:240},
+];
+const beforeEdges=[
+  ['siftB','vaultB','r','synthesis ×2'],
+  ['siftB','gbrainB','r','claims ×2'],
+  ['vaultB','handoffsB','r','project state ×2','b','t'],
+  ['vaultB','gbrainB','a','index'],
+];
+
+// ---------- MAP 3 — AFTER (proposal + roll-up) ----------
+const afterNodes=[
+  // storage row
+  {id:'vaultA',cls:'c-purple',chip:'OBS',ttl:'Obsidian Vault = BRAIN',sub:'the ONE truth · human-readable',st:'live',x:60,y:64,w:240},
+  {id:'gbrainA',cls:'c-green',chip:'GB',ttl:'gbrain = INDEX',sub:'numbers copy · auto · delete & rebuild',st:'live',x:330,y:64,w:230},
+  {id:'siftA',cls:'c-blue',chip:'SFT',ttl:'sift = CONVEYOR',sub:'transient · holds nothing permanent',st:'live',x:590,y:64,w:220},
+  {id:'reposA',cls:'c-grey',chip:'REPO',ttl:'Code repos (flat)',sub:'tools, not brain — separate',st:'live',x:840,y:64,w:200},
+  {id:'coldA',cls:'c-grey',chip:'OLD',ttl:'Archive + backups',sub:'one cold box',st:'live',x:1070,y:64,w:190},
+  // roll-up engine
+  {id:'projA',cls:'c-purple',chip:'PRJ',ttl:'Projects (all)',sub:'every project folder — prior + similar',st:'live',x:60,y:320,w:230},
+  {id:'stcA',cls:'c-orange',chip:'STC',ttl:'STC — tension',sub:'each project: Desired Outcome vs Current Reality = the gap',st:'live',x:340,y:312,w:240,h:90},
+  {id:'rollA',cls:'c-teal',chip:'ROLL',ttl:'ROLL-UP',sub:'group similar projects · sum the gaps',st:'live',x:630,y:320,w:210},
+  {id:'gsdA',cls:'c-pink',chip:'GSD',ttl:'GSD — rank by ROI',sub:'payoff ÷ effort (BUILD-QUEUE) → the ONE next move',st:'live',x:890,y:312,w:230,h:90},
+  {id:'nextA',cls:'star',chip:'★',ttl:'NEXT ACTION',sub:'highest-ROI step that closes the gap',st:'live',x:1180,y:280,w:220},
+  {id:'doA',cls:'do',chip:'DO',ttl:'DESIRED OUTCOME',sub:'your north star — your big outcome',st:'hand',x:1180,y:430,w:240,h:92},
+];
+const afterEdges=[
+  // storage relations
+  ['siftA','vaultA','g','keep','t','t'],
+  ['siftA','gbrainA','g','ship','b','b'],
+  ['vaultA','gbrainA','a','index','b','b'],
+  // engine flow
+  ['vaultA','projA','g','projects live here','b','t'],
+  ['projA','stcA','g'],['stcA','rollA','g'],['rollA','gsdA','g'],['gsdA','nextA','g'],
+  ['nextA','doA','a','closes the gap','b','t'],
+  ['doA','stcA','r','the pull (DO vs CR)','l','b'],
+  ['nextA','siftA','g','do the work →','t','b'],
+];
+
+const maps=[
+  buildCanvas('cv_lap','sv_lap','eg_lap',lapNodes,lapEdges,1880,560),
+  buildCanvas('cv_before','sv_before','eg_before',beforeNodes,beforeEdges,1340,520),
+  buildCanvas('cv_after','sv_after','eg_after',afterNodes,afterEdges,1700,660),
+];
+document.getElementById('alignBtn').onclick=()=>maps.forEach(m=>m.align());
+document.getElementById('resetBtn').onclick=()=>maps.forEach(m=>m.reset());
+
+// ===================== guided narrator (voice + highlight + pause) =====================
+const tour=[
+  {cv:'cv_after', node:null,    say:"Big picture. This page is your rig. There are three maps. I'll walk you through the most important one first, slowly. Pause me any time."},
+  {cv:'cv_after', node:'vaultA', say:"This box is your brain — the Obsidian Vault. Everything you want to keep lives here, as plain readable files. It's the one home for the truth."},
+  {cv:'cv_after', node:'gbrainA', say:"This is gbrain. It's just a search copy of your brain, made of numbers, so the computer can find things by meaning. You never tidy it by hand. You can delete it and rebuild it any time."},
+  {cv:'cv_after', node:'siftA', say:"This is sift — a conveyor belt. A source rides through it and then leaves. Nothing important should ever live here for good."},
+  {cv:'cv_after', node:'projA', say:"Now the engine underneath. Every project you have is a folder, and they all sit in one place: your Projects folder."},
+  {cv:'cv_after', node:'stcA', say:"S-T-C looks at each project and asks two questions. What does done look like — that's the Desired Outcome. And where is it really, right now. The gap between those two is what pulls the work forward."},
+  {cv:'cv_after', node:'rollA', say:"Roll-up groups your similar projects together. So you see one real gap, instead of twenty scattered ones."},
+  {cv:'cv_after', node:'gsdA', say:"G-S-D then ranks every possible next move by payoff divided by effort — the R-O-I — and picks the single best one."},
+  {cv:'cv_after', node:'nextA', say:"That single best move is your star. The one highest-value action that closes the gap the most."},
+  {cv:'cv_after', node:'doA', say:"And it all points at the Desired Outcome — your north star. You do the star action, reality moves a little, the board re-checks, and hands you the next star. You repeat that until you're done."},
+  {cv:'cv_before', node:null, say:"Quick look at the problem we're fixing. This BEFORE map is your storage today."},
+  {cv:'cv_before', node:'siftB', say:"The mess is that the same file lives in two places at once. Like here in sift, and also over in the vault. When a thing has two homes, the copies drift apart and you stop trusting either one. The clean plan gives every thing exactly one home."},
+  {cv:'cv_lap', node:'chunk', say:"And this top map is the lap — how one video becomes facts. This orange box, the chunker, is the part that reads the video and pulls out the claims. Want the lap in detail? Pause and replay this section. That's the end of the tour."},
+];
+
+const guide=document.getElementById('guide');
+const gcap=document.getElementById('gcap');
+const gplay=document.getElementById('gplay');
+const gprog=document.getElementById('gprog');
+const avatar=document.getElementById('avatar');
+let idx=0, playing=false, mouthTimer=null;
+const canSpeak = 'speechSynthesis' in window;
+
+function clearHighlights(){
+  document.querySelectorAll('.canvas.touring').forEach(c=>c.classList.remove('touring'));
+  document.querySelectorAll('.node.glow').forEach(n=>n.classList.remove('glow'));
+}
+function mouthOn(){ avatar.classList.add('talking');
+  mouthTimer=setInterval(()=>avatar.classList.toggle('talking'),140); }
+function mouthOff(){ if(mouthTimer)clearInterval(mouthTimer); mouthTimer=null; avatar.classList.remove('talking'); }
+
+function show(i){
+  idx=Math.max(0,Math.min(tour.length-1,i));
+  const b=tour[idx];
+  gcap.textContent=b.say;
+  gprog.textContent=(idx+1)+' / '+tour.length;
+  clearHighlights();
+  const cv=document.getElementById(b.cv);
+  if(b.node){
+    const el=cv.querySelector('.node[data-id="'+b.node+'"]');
+    if(el){ cv.classList.add('touring'); el.classList.add('glow');
+      el.scrollIntoView({behavior:'smooth',block:'center',inline:'center'}); }
+  } else {
+    cv.scrollIntoView({behavior:'smooth',block:'center'});
+  }
+  speak(b.say);
+}
+function speak(text){
+  if(canSpeak){
+    window.speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(text);
+    u.rate=0.98; u.pitch=1.0;
+    u.onstart=mouthOn;
+    u.onend=()=>{ mouthOff(); if(playing) advance(); };
+    u.onerror=()=>{ mouthOff(); };
+    window.speechSynthesis.speak(u);
+  } else {
+    // no voice in this browser → caption + timed auto-advance
+    mouthOn(); const ms=Math.max(2600, text.length*55);
+    if(window._tt)clearTimeout(window._tt);
+    window._tt=setTimeout(()=>{ mouthOff(); if(playing) advance(); }, ms);
+  }
+}
+function advance(){ if(idx<tour.length-1){ show(idx+1); } else { setPlaying(false); } }
+function setPlaying(p){
+  playing=p; gplay.textContent = p ? '⏸ Pause' : '▶ Play';
+  if(!p){ if(canSpeak)window.speechSynthesis.cancel(); if(window._tt)clearTimeout(window._tt); mouthOff(); }
+}
+function startTour(){
+  guide.classList.remove('hidden');
+  setPlaying(true); show(0);
+}
+document.getElementById('explainBtn').onclick=startTour;
+gplay.onclick=()=>{ if(playing){ setPlaying(false); } else { setPlaying(true); speak(tour[idx].say); } };
+document.getElementById('gnext').onclick=()=>{ setPlaying(false); show(Math.min(idx+1,tour.length-1)); setPlaying(false); };
+document.getElementById('gprev').onclick=()=>{ setPlaying(false); show(Math.max(idx-1,0)); setPlaying(false); };
+document.getElementById('gclose').onclick=()=>{ setPlaying(false); clearHighlights(); guide.classList.add('hidden'); };
+</script>
+</body>
+</html>

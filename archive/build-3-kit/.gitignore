@@ -1,0 +1,101 @@
+# PRIVATE BY DEFAULT.
+# Ignore everything, then allow ONLY the kit files that are meant to ship.
+# Reason: a brand-new file is hidden automatically. You must DELIBERATELY add it
+# below for it to ever reach the public repo. Safe by default, not safe-if-you-remember.
+/*
+
+# ── kit files that DO ship (the public shelf) ───────────────────────────────
+!/.gitignore
+!/skills/
+!/skills/router/
+!/skills/router/SKILL.md
+!/AGENTS.md
+!/ceo-interview.md
+!/claude-settings.json
+!/DESIGN.md
+!/how-it-works.html
+!/rig-map.html
+!/journey.html
+!/INSTALL.md
+!/install.sh
+!/setup
+!/.env.example
+!/KEYS.md
+!/OBSIDIAN-MIGRATION.md
+!/README.md
+!/statusline.py
+!/VERSIONS.md
+!/aios-intake.md
+!/TEST.md
+# Shipped DIRECTORIES are allow-listed too: open the dir, re-ignore its contents,
+# then un-ignore ONLY the named files. A new file dropped in any of these stays
+# hidden by default — so even a blanket `git add .` can't publish it by accident.
+!/bin/
+/bin/*
+!/bin/boot
+!/bin/build-queue-resift.py
+!/bin/sift_core.py
+!/bin/doctor
+!/bin/capture
+!/bin/instagram-station
+!/bin/obsidian-to-gbrain
+!/bin/test-all
+!/bin/test-onboard
+!/starter/
+/starter/*
+!/starter/welcome.md
+!/starter/CONSTITUTION.md
+!/starter/TEST.template.md
+!/starter/TEST.md
+!/.claude/
+/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/onboard/
+!/.claude/skills/level-up/
+# context/ + departments/ hold the USER's filled instance data. A cloner has NO leak
+# hooks (hooks don't travel with a clone), so the .gitignore is their only guard:
+# ship ONLY the scaffolding, ignore everything /onboard + /level-up fill in.
+!/context/
+/context/*
+!/context/README.md
+!/departments/
+/departments/*
+!/departments/README.md
+!/departments/_template/
+!/decisions/
+/decisions/*
+!/decisions/log.md
+# web/ = the public page kit. All pages are meant to ship, so allow web HTML/CSS
+# (and DESIGN.md) freely — "drop a page, it ships." Non-web files still can't leak.
+!/web/
+/web/*
+!/web/*.html
+!/web/*.css
+!/web/DESIGN.md
+!/web/logos/
+/web/logos/*
+!/web/logos/*.png
+!/web/logos/*.svg
+
+# docs/img/ = screenshots embedded in the README essay. Ship only the PNGs.
+!/docs/
+/docs/*
+!/docs/img/
+/docs/img/*
+!/docs/img/*.png
+
+# Everything else — SOUL.md, claude-memory/, RESTORE.md, REBUILD-PACKAGE.md,
+# obsidian-bridge-decision.md, *.bak, and anything new — stays on your machine only.
+.gstack/
+
+# ── Cron Central (GitHub Actions home for scheduled jobs) ──
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/heartbeat.yml
+!/cron/
+/cron/*
+!/cron/send_telegram.py
+!/cron/daily.md
